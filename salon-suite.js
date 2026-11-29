@@ -129,6 +129,7 @@ export function installSuite(ctx){
   }catch{try{localStorage.removeItem(appearanceKey);}catch{}}
  }
  async function prepareAppearance(){
+  const portraitReady=admin?null:prepareCustomerPortrait();
   let presentation=config;
   if(!presentation&&!demo){
    presentation=loadStartupAppearance();
@@ -137,7 +138,7 @@ export function installSuite(ctx){
   }
   if(!admin&&presentation)homeCards(presentation);
   const photos=document.querySelectorAll(admin?'.shopLogo img':'#customerHeader img, #enterChat .salonMonogram img');
-  await Promise.all([...photos].map(photo=>photo.decode?.().catch(()=>{})));
+  await Promise.all([portraitReady,...[...photos].map(photo=>photo.decode?.().catch(()=>{}))]);
  }
  let configRequest=null,configRevision=0;
  async function readConfig(force=false){
@@ -214,7 +215,7 @@ export function installSuite(ctx){
  let noticeStop=null,noticeClock=null,boardCache=null,boardAt=0;
  function addBack(body,target='inbox'){if(ctx.backTarget)target=ctx.backTarget();if(target==='inbox'&&document.body.dataset.returnToChat==='true')target='chat';if(body.querySelector('.pageBack'))return;const b=document.createElement('button');b.className='pageBack backLink';b.innerHTML=icon('back')+'<span>返回</span>';b.setAttribute('aria-label',target==='chat'?'返回聊天室':'返回上一頁');b.onclick=()=>ctx.goBack?ctx.goBack():showPage(target);body.prepend(b);if(!admin){const title=body.querySelector(':scope > h2');if(title){title.textContent=({"空間布告欄":"布告欄","店家公告":"公告","本月主打":"主打","聊天工具":"工具","本月活動":"活動","選物・商品":"商品","常用訊息":"快捷","選擇設計師":"設計師","預約詢問":"預約","店休月曆":"休假","休假表":"休假","使用協助":"協助","回報與建議":"回報"})[title.textContent]||title.textContent;const head=document.createElement('header');head.className='customerPageHead';body.prepend(head);head.append(b,title);}}}
  function renderNotice(restart=false){const bar=$('globalNotice');if(!bar)return;const view=noticeView(config||{},localDay());bar.hidden=!view.visible;document.body.classList.toggle('hasNotice',view.visible);const p=bar.querySelector('p');p.style.setProperty('animation-duration',view.duration+'s','important');if(p.dataset.notice!==view.text){p.dataset.notice=view.text;p.textContent=view.text;restart=true;}resumeNotice(bar,{restart});}
- function startNotices(){if(noticeStop||demo)return;if(!admin)renderNotice();if(!admin)noticeClock=setInterval(renderNotice,60000);noticeStop=onSnapshot(doc(db,'announcements','settings'),snap=>{if(!snap.exists())return;const oldChatTheme=JSON.stringify([currentTheme(),config?.homeCelebration]),oldCategories=JSON.stringify([config?.productCategoryAliases,config?.productCategoryOrder]);configRevision++;config={...defaults,...snap.data()};configAt=Date.now();syncBrand();saveStartupAppearance();if(oldCategories!==JSON.stringify([config.productCategoryAliases,config.productCategoryOrder])){if(admin&&activeTool==='gallery'&&$('toolBody'))void products($('toolBody'),true).catch(fail);else if(!admin&&document.body.dataset.page==='gallery')void products($('gallery')).then(()=>addBack($('gallery'))).catch(fail);}if(['chat','adminChat'].includes(document.body.dataset.page)&&getChat()?.messagesReady&&oldChatTheme!==JSON.stringify([currentTheme(),config?.homeCelebration])){void playCurrentChatAtmosphere();showGreeting(currentTheme());}if(admin){updateReadControls();return;}renderNotice();updateChatName();homeCards(config);const active=getChat();if(active&&!admin){active.person={name:config?.name||defaults.name,avatar:config?.salonAvatar||'',profileCover:config?.cover||'',statusText:config?.statusText||config?.intro,profileEffect:config?.profileEffect,profileWeatherCity:config?.profileWeatherCity,profileRandom:config?.profileRandom===true,profileEffectDirection:config?.profileEffectDirection};renderChat('identity');}if(document.body.dataset.page==='booking')calendar($('booking'),false,true).then(()=>addBack($('booking'))).catch(fail);if(document.body.dataset.page==='holidays')holidayCalendar($('holidays')).then(()=>addBack($('holidays'))).catch(fail);if(document.body.dataset.page==='featureDetail')homeFeatureDetail($('featureDetail')).catch(fail);if(!$('info').classList.contains('hidden'))shopInfo($('info')).then(()=>addBack($('info'))).catch(fail);},fail);}
+ function startNotices(){if(noticeStop||demo)return;if(!admin)renderNotice();if(!admin)noticeClock=setInterval(renderNotice,60000);noticeStop=onSnapshot(doc(db,'announcements','settings'),snap=>{if(!snap.exists())return;const oldChatTheme=JSON.stringify([currentTheme(),config?.homeCelebration]),oldCategories=JSON.stringify([config?.productCategoryAliases,config?.productCategoryOrder]);configRevision++;config={...defaults,...snap.data()};configAt=Date.now();syncBrand();saveStartupAppearance();if(oldCategories!==JSON.stringify([config.productCategoryAliases,config.productCategoryOrder])){if(admin&&activeTool==='gallery'&&$('toolBody'))void products($('toolBody'),true).catch(fail);else if(!admin&&document.body.dataset.page==='gallery')void products($('gallery')).then(()=>addBack($('gallery'))).catch(fail);}if(['chat','adminChat'].includes(document.body.dataset.page)&&getChat()?.messagesReady&&oldChatTheme!==JSON.stringify([currentTheme(),config?.homeCelebration])){void playCurrentChatAtmosphere();showGreeting(currentTheme());}if(admin){updateReadControls();return;}renderNotice();homeCards(config);const active=getChat();if(active&&!admin){active.person={name:config?.name||defaults.name,avatar:config?.salonAvatar||'',profileCover:config?.cover||'',statusText:config?.statusText||config?.intro,profileEffect:config?.profileEffect,profileWeatherCity:config?.profileWeatherCity,profileRandom:config?.profileRandom===true,profileEffectDirection:config?.profileEffectDirection};renderChat('identity');}if(document.body.dataset.page==='booking')calendar($('booking'),false,true).then(()=>addBack($('booking'))).catch(fail);if(document.body.dataset.page==='holidays')holidayCalendar($('holidays')).then(()=>addBack($('holidays'))).catch(fail);if(document.body.dataset.page==='featureDetail')homeFeatureDetail($('featureDetail')).catch(fail);if(!$('info').classList.contains('hidden'))shopInfo($('info')).then(()=>addBack($('info'))).catch(fail);},fail);}
  async function themeSettings(body){const $=id=>body.querySelector('#'+id);const c=await readConfig();body.innerHTML='<div class="themeTarget"><button id="themeCustomer">客人端外觀</button><button id="themeOwner" class="softBtn">我的店家端</button></div><p id="themeAudience" class="simpleHelp"></p><section id="homeCelebrationEditor" class="settingsGroup"></section><div id="themeEditor"></div>';mountHomeCelebrationEditor($('homeCelebrationEditor'),c.homeCelebration,async value=>{await saveConfig({homeCelebration:value});c.homeCelebration=value;});const draw=owner=>{$('homeCelebrationEditor').hidden=owner;$('themeAudience').textContent=owner?'店家專用：配色、字體、卡片與聊天動畫，獨立儲存。':'設定客人看到的外觀與進入聊天的招呼；不會覆蓋店家端設定。';$('themeOwner').setAttribute('aria-pressed',String(owner));$('themeCustomer').setAttribute('aria-pressed',String(!owner));mountThemeEditor($('themeEditor'),owner?(c.adminTheme||c.theme):c.theme,async t=>{const priorOwner=c.adminTheme||c.theme||{};await saveConfig(owner?{adminTheme:t}:{theme:t,...(!c.adminTheme?{adminTheme:priorOwner}:{})});if(owner)c.adminTheme=t;else{c.theme=t;c.adminTheme=priorOwner;}setTimeout(()=>syncBrand(),0);},{audience:owner?'admin':'customer',resolveBackground:t=>resolveChatTheme(t,config?.homeCelebration,profile||{})});};$('themeOwner').onclick=()=>draw(true);$('themeCustomer').onclick=()=>draw(false);draw(false);}
  function tagInput(input){input.type='hidden';const wrap=document.createElement('div');wrap.className='tagEditor';const row=document.createElement('div');row.className='toolbar';const text=document.createElement('input');text.placeholder='新增標籤，例如：喜歡短髮';text.maxLength=30;const add=document.createElement('button');add.type='button';add.className='softBtn';add.textContent='＋ 加入';row.append(text,add);input.after(wrap,row);let tags=input.value.split(/[,，]/).map(t=>t.trim()).filter(Boolean);const draw=()=>{input.value=tags.join('，');wrap.replaceChildren();tags.forEach(t=>{const b=document.createElement('button');b.type='button';b.textContent=t+' ×';b.setAttribute('aria-label','移除標籤 '+t);b.onclick=()=>{tags=tags.filter(x=>x!==t);draw();};wrap.append(b);});};add.onclick=()=>{const t=text.value.trim();if(t&&!tags.includes(t)&&tags.length<20){tags.push(t);text.value='';draw();}};text.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();add.click();}};draw();}
  function bindMergedCleanup(dialog,u,isSample){
@@ -757,12 +758,63 @@ $('appointmentSettings').onclick=()=>appointmentSettings().catch(fail);const edi
  function watchContent(id){if(demo)return;contentUnsub=onSnapshot(doc(db,'announcements','settings'),s=>{if(s.metadata.fromCache)return;const next={...defaults,...s.data()};if(config&&JSON.stringify(next)===JSON.stringify(config))return;config=next;configAt=Date.now();if(id==='info'&&!$('info').classList.contains('hidden'))calendar($('info')).catch(fail);},fail);}
  async function quickButtons(){if(admin)return;const c=await readConfig();const questions=(c.quickReplies||[]).filter(r=>r.enabled!==false);const box=document.querySelector('.quickPills');box.innerHTML='<button data-booking>預約詢問</button><button data-info>店家資訊</button><button data-questions>快捷詢問</button><button data-stickers>貼圖</button>';box.querySelector('[data-booking]').onclick=()=>{document.body.dataset.returnToChat='true';showPage('booking');};box.querySelector('[data-info]').onclick=()=>{document.body.dataset.returnToChat='true';showPage('info');};box.querySelector('[data-stickers]').onclick=()=>stickerPanel();box.querySelector('[data-questions]').onclick=()=>{const d=modal('快捷詢問',`<p class="small">點選後放入輸入框，可修改後再傳送。</p><div class="questionChoices">${questions.map((q,i)=>`<button data-question="${i}" class="menuCard">${esc(q.title)} <span>帶入 ›</span></button>`).join('')||'<p>店家尚未設定快捷詢問，可直接輸入訊息。</p>'}</div>`);d.querySelectorAll('[data-question]').forEach(b=>task(b,async()=>{const v=getChat();if(!v)throw Error('請先開啟聊天室');$('text').value=questions[Number(b.dataset.question)].title;d.close();$('text').dispatchEvent(new Event('input',{bubbles:true}));toast('已放入輸入框，確認後再傳送');}));};}
 
- function updateChatName(){if(admin)return;const entry=$('profileEntry');if(entry)entry.innerHTML=(profile?.avatar?avatar(profile):icon('person'))+'<span class="profileEntryCopy"><span>'+esc(profile?.name||'我的資料')+'</span><small>編輯</small></span>';const salonName=$('chatSalonName'),customerName=$('chatCustomerName');if(salonName)salonName.textContent=config?.name||defaults.name;if(customerName){const label=customerName.querySelector('#chatCustomerNameText'),picture=customerName.querySelector('.chatPersonIcon');if(label)label.textContent=profile?.name||'你';else customerName.textContent=profile?.name||'你';if(picture){picture.replaceChildren();if(typeof profile?.avatar==='string'&&profile.avatar.startsWith('data:image/')){const img=document.createElement('img');img.src=profile.avatar;img.alt='';img.loading='lazy';picture.append(img);}else{picture.textContent='♙';}}}const monogram=document.querySelector('#enterChat .salonMonogram');if(monogram)monogram.innerHTML=config?.salonAvatar?.startsWith('data:image/')?`<img src="${esc(config.salonAvatar)}" alt="">`:esc((config?.name||defaults.name).slice(0,1));}
- async function authReady(u,data,newSignup=false){if(admin)return;profile=data||null;ownIdentityStop?.();ownIdentityStop=observeIdentity(u.uid,p=>{profile=p;homeCelebrations?.sync();playCurrentChatAtmosphere();updateChatName();for(const d of document.querySelectorAll('.profileSceneDialog'))if(d.dataset.personId===p.id)d.updatePerson?.(p);});if(!unreadStop)unreadStop=watchConversationRooms({room:u.uid,
+ let portraitRequest=null,resolveFirstPortrait;
+ const firstPortrait=new Promise(resolve=>{resolveFirstPortrait=resolve;});
+ function prepareCustomerPortrait(){
+  let deadline;
+  const timeout=new Promise(resolve=>{deadline=setTimeout(resolve,650);});
+  return Promise.race([firstPortrait,timeout]).finally(()=>clearTimeout(deadline));
+ }
+ function updateCustomerPortrait(confirmed){
+  const avatar=profile?.avatar;
+  const source=confirmed?(typeof avatar==='string'&&avatar.startsWith('data:image/')?avatar:''):null;
+  if(portraitRequest?.source===source)return;
+  const request=portraitRequest={source};
+  const slot=$('profileEntry')?.querySelector('.miniAvatar');
+  const paint=photo=>{
+   if(portraitRequest!==request)return;
+   if(slot){
+    if(photo)slot.replaceChildren(photo);
+    else if(source!==null)slot.innerHTML=icon('person');
+    else slot.replaceChildren();
+   }
+   if(source!==null)resolveFirstPortrait();
+  };
+  if(!source){paint(null);return;}
+  const photo=new Image();
+  photo.alt='';
+  photo.src=source;
+  if(photo.decode)photo.decode().then(()=>paint(photo),()=>paint(null));
+  else if(photo.complete&&photo.naturalWidth)paint(photo);
+  else{photo.onload=()=>paint(photo);photo.onerror=()=>paint(null);}
+ }
+ function updateChatName(confirmed=true){
+  if(admin)return;
+  const name=profile?.name||'我的資料';
+  const label=$('profileEntry')?.querySelector('.profileEntryCopy span');
+  if(label)label.textContent=name;
+  const salonName=$('chatSalonName'),customerName=$('chatCustomerNameText');
+  if(salonName)salonName.textContent=config?.name||defaults.name;
+  if(customerName)customerName.textContent=profile?.name||'你';
+  updateCustomerPortrait(confirmed);
+ }
+ async function authReady(u,data,newSignup=false){
+  if(admin)return;
+  profile=data||null;
+  ownIdentityStop?.();
+  updateChatName(!data?.conversationId);
+  ownIdentityStop=observeIdentity(u.uid,p=>{
+   profile=p;
+   homeCelebrations?.sync();
+   playCurrentChatAtmosphere();
+   updateChatName();
+   for(const d of document.querySelectorAll('.profileSceneDialog'))if(d.dataset.personId===p.id)d.updatePerson?.(p);
+  },true);
+  if(!unreadStop)unreadStop=watchConversationRooms({room:u.uid,
  watchAccount:(next,error)=>watchServerDocument(onSnapshot,doc(db,'users',u.uid),next,error),
  watchGroup:(id,next,error)=>watchServerDocument(onSnapshot,doc(db,'conversations',id),next,error),
  watchRoom:(id,next,error)=>onSnapshot(doc(db,'chats',id),{includeMetadataChanges:true},s=>next(s.data()||{},s.metadata.fromCache||s.metadata.hasPendingWrites),error),
- onChange:(rows,confirmed)=>{const pending=rows.some(x=>millis(x.lastAdminMessageAt)>Number(x.readCustomerMs||0));if(!confirmed&&pending){for(const target of [$('enterChat'),document.querySelector('[data-customer-page=inbox]')])if(!target?.querySelector('.countBadge:not([hidden])'))badge(target,1,'則以上新訊息',true);}appDot(pending,confirmed,false);if(confirmed){confirmedCustomerRooms=rows;void unreadCount.update(rows);}unreadAlert('customer',pending,()=>showPage('chat'));const preview=document.querySelector('#enterChat .conversationCopy small');if(preview)preview.textContent=pending?'店家有新訊息，點此進入聊天室':'點此進入聊天室・詢問服務或預約';},onError:fail});updateChatName();await quickButtons();startNotices();if(newSignup&&config?.welcome)modal('歡迎加入',`<p>${esc(config.welcome)}</p>`);if(profile?.status==='blocked'){const send=$('send');send.disabled=true;$('text').disabled=true;toast('此帳號已被店家封鎖，無法傳送新訊息。');}if(profile?.status==='archived'){showPage('setup');$('setupErr').textContent='資料已封存；重新建檔後會再次列入近期加入。';}}
+ onChange:(rows,confirmed)=>{const pending=rows.some(x=>millis(x.lastAdminMessageAt)>Number(x.readCustomerMs||0));if(!confirmed&&pending){for(const target of [$('enterChat'),document.querySelector('[data-customer-page=inbox]')])if(!target?.querySelector('.countBadge:not([hidden])'))badge(target,1,'則以上新訊息',true);}appDot(pending,confirmed,false);if(confirmed){confirmedCustomerRooms=rows;void unreadCount.update(rows);}unreadAlert('customer',pending,()=>showPage('chat'));const preview=document.querySelector('#enterChat .conversationCopy small');if(preview)preview.textContent=pending?'店家有新訊息，點此進入聊天室':'點此進入聊天室・詢問服務或預約';},onError:fail});startNotices();if(newSignup&&config?.welcome)modal('歡迎加入',`<p>${esc(config.welcome)}</p>`);if(profile?.status==='blocked'){const send=$('send');send.disabled=true;$('text').disabled=true;toast('此帳號已被店家封鎖，無法傳送新訊息。');}if(profile?.status==='archived'){showPage('setup');$('setupErr').textContent='資料已封存；重新建檔後會再次列入近期加入。';}}
  function adminUnreadQuery(){return query(collection(db,'chats'),orderBy('updatedAt','desc'),limit(500));}
  function applyAdminUnread(snapshot,startedAt=Date.now()){
   if(snapshot.metadata.fromCache||snapshot.metadata.hasPendingWrites)return;

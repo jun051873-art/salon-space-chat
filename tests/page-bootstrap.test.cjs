@@ -6,7 +6,7 @@ const { JSDOM } = require('jsdom');
 const origin = 'https://example.test/salon-space-chat/';
 const owner = 'HcFJGmzHw6MYoWbFmtq9IyFSjvL2';
 
-async function open(role, search = '', { waitForConfig, waitForBoard, waitForSettingsSnapshot, cachedAppearance, waitForPhoto } = {}) {
+async function open(role, search = '', { waitForConfig, waitForBoard, waitForSettingsSnapshot, cachedAppearance, waitForPhoto, waitForGroup } = {}) {
  const url = new URL(role + '.html' + search, origin);
  const html = fs.readFileSync(role + '.html', 'utf8');
  const dom = new JSDOM(html, { url: url.href, pretendToBeVisual: true, runScripts: 'outside-only' });
@@ -36,6 +36,13 @@ async function open(role, search = '', { waitForConfig, waitForBoard, waitForSet
   'announcements/settings': { name: '專屬空間', salonAvatar:'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=', theme:{background:'#dceae6'}, adminTheme:{background:'#e7def2'} },
   'chats/test-customer': { name: '測試客人' }
  };
+ if(waitForGroup){
+  records['users/test-customer'].conversationId='test-group';
+  records['conversations/test-group']={state:'active',memberIds:[user.uid],historyRoomIds:[user.uid],primaryUid:user.uid,sharedProfile:{avatar:'data:image/png;base64,photo'}};
+  window.HTMLImageElement.prototype.decode=function(){
+   return this.src.endsWith(',photo')?waitForPhoto:Promise.resolve();
+  };
+ }
  const snapshot = (path = '') => ({
   id: path.split('/').at(-1), docs: [], metadata: { fromCache: false, hasPendingWrites: false },
   exists: () => Object.hasOwn(records, path), data: () => records[path]
@@ -54,7 +61,8 @@ async function open(role, search = '', { waitForConfig, waitForBoard, waitForSet
   getDocsFromServer: async path => snapshot(path),
   onSnapshot: (path, ...args) => {
    const next = args.find(arg => typeof arg === 'function');
-   if(path==='announcements/settings'&&waitForSettingsSnapshot)waitForSettingsSnapshot.then(()=>next(snapshot(path)));
+   if(path==='conversations/test-group'&&waitForGroup)waitForGroup.then(()=>next(snapshot(path)));
+   else if(path==='announcements/settings'&&waitForSettingsSnapshot)waitForSettingsSnapshot.then(()=>next(snapshot(path)));
    else queueMicrotask(() => next(snapshot(path)));
    return () => {};
   },
@@ -118,6 +126,42 @@ async function open(role, search = '', { waitForConfig, waitForBoard, waitForSet
    }
   } finally { customer.close(); }
  }
+ let publishGroup,decodePortrait;
+ const portrait=await open('customer','',{
+  waitForGroup:new Promise(resolve=>{publishGroup=resolve;}),
+  waitForPhoto:new Promise(resolve=>{decodePortrait=resolve;})
+ });
+ try{
+  const {get,window}=portrait;
+  await new Promise(setImmediate);
+  const slot=get('profileEntry').querySelector('.miniAvatar');
+  assert.equal(slot.childNodes.length,0,'an unconfirmed merged profile must not flash an icon');
+  assert.ok(get('splash'));
+  publishGroup();
+  await new Promise(setImmediate);
+  assert.equal(slot.childNodes.length,0,'the portrait is inserted only once decoded');
+  decodePortrait();
+  await new Promise(setImmediate);
+  assert.match(slot.querySelector('img').src,/photo$/);
+  assert.equal(get('splash'),null,'the first visible screen includes the decoded portrait');
+  const firstPhoto=slot.firstChild;
+  for(const [selector,page] of [
+   ['[data-home-holidays]','holidays'],['[data-home-products]','gallery'],
+   ['[data-home-feature]','featureDetail'],['[data-header-page=info]','info'],
+   ['[data-header-page=preferences]','preferences'],['[data-customer-page=booking]','booking']
+  ]){
+   window.document.querySelector(selector).click();
+   await new Promise(setImmediate);
+   assert.equal(window.document.body.dataset.page,page);
+   assert.ok(!get(page).querySelector('[data-page-retry]'),page+' loads without an error');
+   window.document.querySelector('[data-customer-page=inbox]').click();
+   await new Promise(setImmediate);
+  }
+  get('profileEntry').click();
+  await new Promise(setImmediate);
+  assert.ok(window.document.querySelector('.profileSceneDialog[open]'));
+  assert.equal(slot.firstChild,firstPhoto,'opening customer pages preserves the decoded photo node');
+ }finally{publishGroup();decodePortrait();await new Promise(setImmediate);portrait.close();}
  let finishBoard;
  const waitForBoard=new Promise(resolve=>{finishBoard=resolve;});
  const late=await open('customer','',{waitForBoard});
