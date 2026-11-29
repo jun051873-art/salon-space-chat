@@ -12,3 +12,14 @@ assert.deepEqual(sharedProfile({notes:'secret',role:'admin',name:'Alice',profile
 const reader=createMergedProfileReader({readUser:async id=>({id,conversationId:'g',name:'old',avatar:'old'}),readGroup:async()=>({state:'active',memberIds:['a','b'],primaryUid:'a',sharedProfile:{name:'current',avatar:''}})});
 assert.equal((await reader.resolve({id:'b',conversationId:'g'})).avatar,'');
 console.log('PASS live identity, merged overlay, photo deletion, membership change, late events, unsubscribe and private field filtering');
+
+const confirmed=[];
+let member,shared;
+const stopConfirmed=watchIdentity({uid:'a',waitForGroup:true,watchUser:(id,next)=>{member=next;},watchGroup:(id,next)=>{shared=next;},onChange:person=>confirmed.push(person)});
+member({id:'a',avatar:'old-photo',conversationId:'g'});
+assert.deepEqual(confirmed,[],'store list must not render an old member photo before the shared photo');
+shared({state:'active',memberIds:['a'],sharedProfile:{avatar:'confirmed-photo'}});
+assert.equal(confirmed[0].avatar,'confirmed-photo');
+shared({state:'active',memberIds:['a'],sharedProfile:{avatar:''}});
+assert.equal(confirmed[1].avatar,'','explicit removal stays authoritative');
+stopConfirmed();

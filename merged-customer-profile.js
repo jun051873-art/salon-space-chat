@@ -62,13 +62,13 @@ export async function ensureSharedProfile({db,id,doc,runTransaction}){
  });
 }
 // Subscriptions follow membership changes and ignore queued events after teardown.
-export function watchIdentity({uid,watchUser,watchGroup,onChange,onError=()=>{}}){
- let stopped=false,user=null,groupId='',group=null,groupStop=null,epoch=0;
- const emit=()=>{if(!stopped&&user)onChange({...user,...(group?.state==='active'&&group.memberIds?.includes(uid)?sharedProfile(group.sharedProfile):{})});};
+export function watchIdentity({uid,watchUser,watchGroup,onChange,onError=()=>{},waitForGroup=false}){
+ let stopped=false,user=null,groupId='',group=null,groupStop=null,epoch=0,groupReady=true;
+ const emit=()=>{if(!stopped&&user&&(!waitForGroup||groupReady))onChange({...user,...(group?.state==='active'&&group.memberIds?.includes(uid)?sharedProfile(group.sharedProfile):{})});};
  const stopUser=watchUser(uid,value=>{if(stopped)return;user=value;if(!value)return;
   const id=value.conversationId||'';
-  if(id!==groupId){groupStop?.();groupStop=null;groupId=id;group=null;const generation=++epoch;
-   if(id)groupStop=watchGroup(id,next=>{if(stopped||generation!==epoch)return;group=next;emit();},e=>{if(!stopped&&generation===epoch)onError(e);});
+  if(id!==groupId){groupStop?.();groupStop=null;groupId=id;group=null;groupReady=!id;const generation=++epoch;
+   if(id)groupStop=watchGroup(id,next=>{if(stopped||generation!==epoch)return;group=next;groupReady=true;emit();},e=>{if(!stopped&&generation===epoch)onError(e);});
   }emit();
  },e=>{if(!stopped)onError(e);});
  return ()=>{stopped=true;++epoch;stopUser?.();groupStop?.();};
