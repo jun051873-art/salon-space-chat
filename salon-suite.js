@@ -11,7 +11,7 @@ import {mountCustomerRecovery} from './customer-recovery-admin.js?v=P144';
 import {cleanupClient,openCleanup} from './customer-cleanup-ui.js?v=P145';
 import {fitProductPhotos} from './product-photo-budget.js?v=N135';
 import {privateAlias,savePrivateProfile,shopDisplayName} from './customer-private-profile.js?v=P161';
-import {ownerProfile,mergedProfileFields,sharedProfile as sharedProfileForList,customerListProfile,createMergedProfileReader,ensureSharedProfile,watchIdentity} from './merged-customer-profile.js?v=P140';
+import {ownerProfile,mergedProfileFields,sharedProfile as sharedProfileForList,customerListProfile,createMergedProfileReader,ensureSharedProfile,watchIdentity} from './merged-customer-profile.js?v=P188';
 import {mergeConversations} from './conversation-merge.js?v=P173';
 import {findReturningProfiles} from './returning-customer.js?v=P173';
 import {sourceOf,watchConversationRooms,watchServerDocument} from './conversation-feed.js?v=P151';
@@ -332,42 +332,59 @@ export function installSuite(ctx){
  function weeklyFields(c){const hours=c.weeklyHours||suggestedHours();return `<div class="settingsGroup weeklySettings"><h3>每週營業時間</h3><label class="toggleLine"><input id="sWeeklyEnabled" type="checkbox" ${c.weeklyHours?'checked':''}> 使用每週分開設定</label><button id="useSuggestedHours" class="softBtn">帶入：一、二休息／三至六 11:30–19:00／日 11:30–17:00</button><div class="weeklyRows">${[1,2,3,4,5,6,0].map(i=>`<div class="weeklyRow"><b>${WEEK_LABELS[i]}</b><label><input data-closed="${i}" type="checkbox" ${hours[i]?.closed?'checked':''}>休息</label><div><input type="time" data-open="${i}" aria-label="${WEEK_LABELS[i]}開始" value="${esc(hours[i]?.open||'11:30')}"><span>—</span><input type="time" data-close="${i}" aria-label="${WEEK_LABELS[i]}結束" value="${esc(hours[i]?.close||'19:00')}"></div></div>`).join('')}</div><p class="small">儲存後同步客人資訊與預約頁。臨時休假仍在「公告・休假」設定。</p></div>`;}
  function bindWeeklyFields(){const sync=()=>document.querySelectorAll('[data-closed]').forEach(e=>{const i=e.dataset.closed;document.querySelector('[data-open="'+i+'"]').disabled=e.checked;document.querySelector('[data-close="'+i+'"]').disabled=e.checked;});document.querySelectorAll('[data-closed]').forEach(e=>e.onchange=sync);$('useSuggestedHours').onclick=()=>{const h=suggestedHours();$('sWeeklyEnabled').checked=true;for(let i=0;i<7;i++){document.querySelector('[data-closed="'+i+'"]').checked=h[i].closed;document.querySelector('[data-open="'+i+'"]').value=h[i].open;document.querySelector('[data-close="'+i+'"]').value=h[i].close;}sync();};sync();}
  function collectWeekly(){if(!$('sWeeklyEnabled').checked)return null;return validateHours(Object.fromEntries(Array.from({length:7},(_,i)=>[i,{closed:document.querySelector('[data-closed="'+i+'"]').checked,open:document.querySelector('[data-open="'+i+'"]').value,close:document.querySelector('[data-close="'+i+'"]').value}])));}
- const inboxPhotos=new Map();let inboxIdentityFrame=0;const inboxIdentityStops=new Map();let customerIdentityStops=[];
- function stopListIdentities(){if(inboxIdentityFrame)cancelAnimationFrame(inboxIdentityFrame);inboxIdentityFrame=0;for(const stop of inboxIdentityStops.values())stop();inboxIdentityStops.clear();customerIdentityStops.forEach(stop=>stop());customerIdentityStops=[];}
- function followOwner(uid,callback){
+ const inboxPhotos=new Map();let inboxIdentityFrame=0,inboxWaitTimer=0,inboxWaitExpired=false;const inboxIdentityStops=new Map();let customerIdentityStops=[];
+ function stopListIdentities(){clearTimeout(inboxWaitTimer);inboxWaitTimer=0;inboxWaitExpired=false;inboxPointer=null;if(inboxIdentityFrame)cancelAnimationFrame(inboxIdentityFrame);inboxIdentityFrame=0;for(const stop of inboxIdentityStops.values())stop();inboxIdentityStops.clear();customerIdentityStops.forEach(stop=>stop());customerIdentityStops=[];}
+ function followOwner(uid,callback,onPortrait){
   let active=true,epoch=0,person=null,account=null,key='',noteStop=()=>{},roomStop=()=>{};
   let record={},assignment={};
   const emit=()=>{if(active&&person)callback({...person,...assignment,privateAlias:record.alias||'',name:shopDisplayName(person.customerProvided?.name||person.name,record.alias)},account);};
-  const stop=observeIdentity(uid,async user=>{const version=++epoch;try{
+  const stop=observeIdentity(uid,async user=>{const version=++epoch;onPortrait?.(user);try{
    mergedProfiles.clear();const value=await completeOwnerProfile(user);if(!active||version!==epoch)return;
    person=value;account=user;
    if(key!==value.id){noteStop();roomStop();key=value.id;record={alias:value.privateAlias};assignment={};const watched=key;
     noteStop=onSnapshot(doc(db,'customerNotes',key),snap=>{if(!active||key!==watched)return;record=snap.data()||{};emit();},fail);
     roomStop=onSnapshot(doc(db,'chats',key),snap=>{if(!active||key!==watched)return;const r=snap.data()||{};assignment={assignedDesignerId:r.assignedDesignerId||'',assignedDesignerName:r.assignedDesignerName||''};emit();},fail);
    }emit();
-  }catch(e){if(active&&version===epoch)fail(e);}});
+  }catch(e){if(active&&version===epoch)fail(e);}},!!onPortrait);
   return ()=>{active=false;++epoch;stop();noteStop();roomStop();};
  }
- function watchInboxIdentities(){
+ function watchInboxIdentities(rows){
   if(demo||!admin)return;
-  const ids=new Set(inboxDocs.map(d=>d.id));
-  for(const [id,stop] of inboxIdentityStops)if(!ids.has(id)){stop();inboxIdentityStops.delete(id);inboxPhotos.delete(id);}
+  const ids=new Set([...inboxDocs.map(d=>d.id),...rows.slice(0,30).map(row=>row.id)]);
+  for(const [id,stop] of inboxIdentityStops)if(!ids.has(id)){stop();inboxIdentityStops.delete(id);}
   for(const id of ids)if(!inboxIdentityStops.has(id)){
-   inboxIdentityStops.set(id,followOwner(id,p=>{
-    const old=inboxPhotos.get(id),previous=old?.primaryId===p.id?old:null;
-    const next={avatar:p.avatar||'',statusText:p.statusText||'',name:p.name,primaryId:p.id,
+   let active=true,revision=0;
+   const save=async(p,full)=>{
+    const ticket=++revision,old=inboxPhotos.get(id);
+    let photo=typeof p.avatar==='string'&&p.avatar.startsWith('data:image/')?p.avatar:'';
+    if(photo&&photo!==old?.avatar){
+     const image=new Image();image.src=photo;
+     try{await image.decode?.();}catch{photo='';}
+    }
+    if(!active||ticket!==revision)return;
+    const primaryId=p.adminMergedInto||p.id||id;
+    const previous=old?.primaryId===primaryId?old:null;
+    const next={avatar:photo,statusText:p.statusText||'',name:full?p.name:previous?.full?previous.name:p.name,primaryId,
+     full:full||previous?.full||false,
      assignedDesignerId:p.assignedDesignerId??previous?.assignedDesignerId,
      assignedDesignerName:p.assignedDesignerName??previous?.assignedDesignerName};
     if(old&&Object.keys(next).every(key=>next[key]===old[key]))return;
     inboxPhotos.set(id,next);
-    if(!inboxIdentityFrame)inboxIdentityFrame=requestAnimationFrame(()=>{
-     inboxIdentityFrame=0;
-     if(!$('admin').classList.contains('hidden'))renderInbox(inboxDocs,inboxOptions);
-    });
-   }));
+    while(inboxPhotos.size>100)inboxPhotos.delete(inboxPhotos.keys().next().value);
+    queueInboxRender();
+   };
+   const stop=followOwner(id,p=>void save(p,true),p=>void save(p,false));
+   inboxIdentityStops.set(id,()=>{active=false;stop();});
   }
  }
- let inboxDocs=[],inboxOptions={},showArchived=false,onlyPending=false,designerFilter='*',designerScan=false,notificationRoom='',notificationRow=null;
+ function queueInboxRender(){
+  if(inboxIdentityFrame)return;
+  inboxIdentityFrame=requestAnimationFrame(()=>{
+   inboxIdentityFrame=0;
+   if(!$('admin').classList.contains('hidden'))renderInbox(inboxDocs,inboxOptions);
+  });
+ }
+ let inboxDocs=[],inboxPointer=null,inboxDeferred=false,inboxOptions={},showArchived=false,onlyPending=false,designerFilter='*',designerScan=false,notificationRoom='',notificationRow=null;
  function roomUnread(row){return unreadSummary([row])>0;}
  async function focusInboxNotification(room){
   notificationRoom=room;notificationRow=null;
@@ -379,7 +396,7 @@ export function installSuite(ctx){
   notificationRow=row;
   renderInbox(inboxDocs);
  }
- function renderInbox(docs,options=inboxOptions){inboxOptions=options;inboxDocs=docs;const inboxSource=new Map(docs.map(d=>[d.id,d]));
+ function renderInbox(docs,options=inboxOptions){inboxOptions=options;inboxDocs=docs;if(inboxPointer!=null){inboxDeferred=true;return;}inboxDeferred=false;const inboxSource=new Map(docs.map(d=>[d.id,d]));
  if(notificationRow&&!inboxSource.has(notificationRow.id))inboxSource.set(notificationRow.id,notificationRow);
  for(const [id,doc] of liveInboxRows)if(inboxSource.has(id)||unreadSummary([doc.data()]))inboxSource.set(id,doc);
  const rows=groupConversationRows([...inboxSource.values()].map(d=>({...d.data(),id:d.id,avatar:inboxPhotos.get(d.id)?.avatar??d.data().avatar??'',statusText:inboxPhotos.get(d.id)?.statusText||'',name:d.data().name}))).map(r=>{
@@ -392,7 +409,22 @@ export function installSuite(ctx){
    assignedDesignerId:assignment?.assignedDesignerId??(primaryId===r.id?r.assignedDesignerId:''),
    assignedDesignerName:assignment?.assignedDesignerName??(primaryId===r.id?r.assignedDesignerName:'')
   };
- }),visible=filterDesignerRooms(rows,designerFilter).filter(r=>inboxRoomVisible(r,showArchived)&&(!onlyPending||millis(r.lastCustomerMessageAt)>millis(r.lastAdminMessageAt)||r.needsReply)).sort((a,b)=>Number(roomUnread(b))-Number(roomUnread(a))||millis(b.updatedAt)-millis(a.updatedAt));const box=$('list');box.innerHTML=`${hasDuplicateCustomers(rows)?'<details class="duplicateHint"><summary>可能有重複顧客，點此查看說明</summary><p>同名不一定是同一人。請到顧客管理核對姓名與電話，再合併管理。</p></details>':''}<label class="designerFilter">設計師<select id="inboxDesigner">${designerFilterOptions({...config,designers:designerList(config||{})},rows).map(x=>`<option value="${esc(x.id)}" ${x.id===designerFilter?'selected':''}>${esc(x.name)}</option>`).join('')}</select><small>${designerScan?'正在讀取較早的客人…':'未讀優先，其餘依最新訊息排序'}</small></label><div class="inboxTools"><button class="softBtn" id="inboxAll">全部</button><button class="softBtn" id="onlyPending">${onlyPending?'查看全部':'待回覆'}</button><button class="${showArchived?'backLink':'softBtn'}" id="toggleArchived">${showArchived?icon('back')+'<span>返回</span>':'封存對話'}</button></div>${visible.map(u=>{const unread=roomUnread(u),fromNotification=u.id===notificationRoom||u.memberRows?.some(member=>member.id===notificationRoom);return `<div class="swipeShell" data-room="${esc(u.id)}"><div class="swipeActions"><button data-read="${esc(u.id)}" aria-label="標記 ${esc(u.name)} 已讀">${icon('check')}<span>已讀</span></button><button data-more="${esc(u.id)}" aria-label="${esc(u.name)} 更多操作">${icon('more')}<span>更多</span></button></div><div class="swipeFront"><button class="chatCard" data-open-room="${esc(u.id)}">${avatar(u)}<span class="customerMain"><b class="customerName">${esc(u.name||'客人')}${u.status==='blocked'?'<small class="stateBadge">已封鎖</small>':''}</b>${u.statusText?`<span class="customerStatus">${esc(u.statusText)}</span>`:''}<span class="appointmentBadge">${esc(appointmentLabel(u.appointmentReminderDraft))}</span><span class="assignedDesigner">${esc(assignedDesignerLabel(u,config||{}))}</span><span class="customerPreview">${fromNotification?'<strong class="customerStatus">通知帶你到這裡</strong> · ':''}${esc(u.lastMessage||'尚無訊息')}</span></span><span class="customerMeta">${millis(u.updatedAt)?new Date(millis(u.updatedAt)).toLocaleDateString('zh-TW',{month:'numeric',day:'numeric'}):''}${unread?'<i class="unreadDot" aria-label="有未讀訊息"></i>':''}</span></button><button class="rowMore" data-more="${esc(u.id)}" aria-label="${esc(u.name)} 快捷操作">${icon('more')}</button></div></div>`}).join('')||'<p class="empty">這裡沒有對話</p>'}`;if(options.more){const b=document.createElement('button');b.className='softBtn';b.textContent=options.loading?'載入中…':'查看更多對話';b.disabled=!!options.loading;b.onclick=options.loadMore;box.append(b);}$('inboxDesigner').onchange=async e=>{designerFilter=e.target.value;renderInbox(inboxDocs);await loadDesignerHistory();};$('inboxAll').onclick=()=>{designerFilter='*';onlyPending=false;showArchived=false;renderInbox(inboxDocs);};$('onlyPending').onclick=()=>{onlyPending=!onlyPending;renderInbox(inboxDocs);};$('toggleArchived').onclick=()=>{showArchived=!showArchived;renderInbox(inboxDocs);};watchInboxIdentities();box.querySelectorAll('.swipeShell').forEach(bindSwipe);box.querySelectorAll('[data-open-room]').forEach(b=>{b.onclick=()=>{notificationRoom='';notificationRow=null;return demo?demoChat(sample):openChat(b.dataset.openRoom);};});box.querySelectorAll('[data-read]').forEach(b=>task(b,()=>markRoomRead(rows.find(r=>r.id===b.dataset.read))));box.querySelectorAll('[data-more]').forEach(b=>b.onclick=()=>roomMenu(rows.find(r=>r.id===b.dataset.more)));}
+ }),visible=filterDesignerRooms(rows,designerFilter).filter(r=>inboxRoomVisible(r,showArchived)&&(!onlyPending||millis(r.lastCustomerMessageAt)>millis(r.lastAdminMessageAt)||r.needsReply)).sort((a,b)=>Number(roomUnread(b))-Number(roomUnread(a))||millis(b.updatedAt)-millis(a.updatedAt));const box=$('list');
+ watchInboxIdentities(visible);
+ const waiting=visible.slice(0,30).some(row=>!inboxPhotos.has(row.id));
+ if(!demo&&waiting&&!inboxWaitExpired&&!box.querySelector('[data-open-room]')){
+  if(!box.querySelector('[data-inbox-loading]'))box.innerHTML='<p data-inbox-loading role="status">正在載入對話與頭像…</p>';
+  if(!inboxWaitTimer)inboxWaitTimer=setTimeout(()=>{inboxWaitTimer=0;inboxWaitExpired=true;queueInboxRender();},2300);
+  return;
+ }
+ if(!waiting){clearTimeout(inboxWaitTimer);inboxWaitTimer=0;}
+ box.innerHTML=`${hasDuplicateCustomers(rows)?'<details class="duplicateHint"><summary>可能有重複顧客，點此查看說明</summary><p>同名不一定是同一人。請到顧客管理核對姓名與電話，再合併管理。</p></details>':''}<label class="designerFilter">設計師<select id="inboxDesigner">${designerFilterOptions({...config,designers:designerList(config||{})},rows).map(x=>`<option value="${esc(x.id)}" ${x.id===designerFilter?'selected':''}>${esc(x.name)}</option>`).join('')}</select><small>${designerScan?'正在讀取較早的客人…':'未讀優先，其餘依最新訊息排序'}</small></label><div class="inboxTools"><button class="softBtn" id="inboxAll">全部</button><button class="softBtn" id="onlyPending">${onlyPending?'查看全部':'待回覆'}</button><button class="${showArchived?'backLink':'softBtn'}" id="toggleArchived">${showArchived?icon('back')+'<span>返回</span>':'封存對話'}</button></div>${visible.map(u=>{const unread=roomUnread(u),fromNotification=u.id===notificationRoom||u.memberRows?.some(member=>member.id===notificationRoom);return `<div class="swipeShell" data-room="${esc(u.id)}"><div class="swipeActions"><button data-read="${esc(u.id)}" aria-label="標記 ${esc(u.name)} 已讀">${icon('check')}<span>已讀</span></button><button data-more="${esc(u.id)}" aria-label="${esc(u.name)} 更多操作">${icon('more')}<span>更多</span></button></div><div class="swipeFront"><button class="chatCard" data-open-room="${esc(u.id)}">${!demo&&!u.avatar&&!inboxPhotos.has(u.id)?'<div class="avatar avatarPending" aria-hidden="true"></div>':avatar(u)}<span class="customerMain"><b class="customerName">${esc(u.name||'客人')}${u.status==='blocked'?'<small class="stateBadge">已封鎖</small>':''}</b>${u.statusText?`<span class="customerStatus">${esc(u.statusText)}</span>`:''}<span class="appointmentBadge">${esc(appointmentLabel(u.appointmentReminderDraft))}</span><span class="assignedDesigner">${esc(assignedDesignerLabel(u,config||{}))}</span><span class="customerPreview">${fromNotification?'<strong class="customerStatus">通知帶你到這裡</strong> · ':''}${esc(u.lastMessage||'尚無訊息')}</span></span><span class="customerMeta">${millis(u.updatedAt)?new Date(millis(u.updatedAt)).toLocaleDateString('zh-TW',{month:'numeric',day:'numeric'}):''}${unread?'<i class="unreadDot" aria-label="有未讀訊息"></i>':''}</span></button><button class="rowMore" data-more="${esc(u.id)}" aria-label="${esc(u.name)} 快捷操作">${icon('more')}</button></div></div>`}).join('')||'<p class="empty">這裡沒有對話</p>'}`;if(options.more){const b=document.createElement('button');b.className='softBtn';b.textContent=options.loading?'載入中…':'查看更多對話';b.disabled=!!options.loading;b.onclick=options.loadMore;box.append(b);}$('inboxDesigner').onchange=async e=>{designerFilter=e.target.value;renderInbox(inboxDocs);await loadDesignerHistory();};$('inboxAll').onclick=()=>{designerFilter='*';onlyPending=false;showArchived=false;renderInbox(inboxDocs);};$('onlyPending').onclick=()=>{onlyPending=!onlyPending;renderInbox(inboxDocs);};$('toggleArchived').onclick=()=>{showArchived=!showArchived;renderInbox(inboxDocs);};box.querySelectorAll('.swipeShell').forEach(bindSwipe);box.querySelectorAll('[data-open-room]').forEach(b=>{
+ const id=b.dataset.openRoom;
+ bindLongPress(b,()=>{if(b.isConnected&&!$('admin').classList.contains('hidden'))void previewRoom(rows.find(row=>row.id===id));},{delay:600,tolerance:10});
+ b.addEventListener('pointerdown',e=>{if(e.isPrimary!==false&&e.button===0)inboxPointer=e.pointerId;});
+ const release=e=>{if(inboxPointer===e.pointerId){inboxPointer=null;if(inboxDeferred)queueInboxRender();}};
+ for(const event of ['pointerup','pointercancel','lostpointercapture','pointerleave'])b.addEventListener(event,release);
+ b.onclick=()=>{notificationRoom='';notificationRow=null;return demo?demoChat(sample):openChat(b.dataset.openRoom);};});box.querySelectorAll('[data-read]').forEach(b=>task(b,()=>markRoomRead(rows.find(r=>r.id===b.dataset.read))));box.querySelectorAll('[data-more]').forEach(b=>b.onclick=()=>roomMenu(rows.find(r=>r.id===b.dataset.more)));}
  async function loadDesignerHistory(){
  if(designerScan||designerFilter==='*'||demo)return;
  designerScan=true;
@@ -740,7 +772,7 @@ $('appointmentSettings').onclick=()=>appointmentSettings().catch(fail);const edi
   const wasComplete=liveInboxComplete;
   liveInboxComplete=snapshot.size<500;
   if(!wasComplete||!liveInboxComplete)badge(document.querySelector('[data-admin-page=admin]'),unreadSummary(groupConversationRows(rows)),'未讀對話',!liveInboxComplete);
-  if(!$('admin').classList.contains('hidden'))renderInbox(inboxDocs);
+  if(!$('admin').classList.contains('hidden')&&(inboxDocs.length||unreadSummary(rows)))renderInbox(inboxDocs);
   if(liveInboxComplete)return unreadCount.update(rows,startedAt);
  }
  function refreshAdminBadge(){
@@ -765,15 +797,24 @@ $('appointmentSettings').onclick=()=>appointmentSettings().catch(fail);const edi
   confirmedCustomerRooms=confirmedCustomerRooms.map(row=>({...row,readCustomerMs:Math.max(Number(row.readCustomerMs||0),updates.get(row.id)||0)}));
   void unreadCount.update(confirmedCustomerRooms,startedAt,true);
  }
- function stopUnread(){if(admin){noticeStop?.();noticeStop=null;}confirmedCustomerRooms=[];notificationRoom='';notificationRow=null;stopListIdentities();ownIdentityStop?.();ownIdentityStop=null;pendingStop?.();pendingStop=null;unreadCount.reset();adminBadgeRevision++;liveInboxRows.clear();liveInboxComplete=false;$('newCustomerAlert')?.remove();unreadStop?.();unreadStop=null;document.getElementById('salonUnreadAlert')?.remove();badge(document.querySelector('[data-admin-page=admin]'),0);}
+ function stopUnread(){if(admin){noticeStop?.();noticeStop=null;inboxPhotos.clear();}confirmedCustomerRooms=[];notificationRoom='';notificationRow=null;stopListIdentities();ownIdentityStop?.();ownIdentityStop=null;pendingStop?.();pendingStop=null;unreadCount.reset();adminBadgeRevision++;liveInboxRows.clear();liveInboxComplete=false;$('newCustomerAlert')?.remove();unreadStop?.();unreadStop=null;document.getElementById('salonUnreadAlert')?.remove();badge(document.querySelector('[data-admin-page=admin]'),0);}
  window.addEventListener('salon:resume',()=>{receiptFailed=false;receiptWanted=ownRead;const v=getChat();if(v&&v.el.getClientRects().length&&!roomUnsub)attachChat(v);queueReceipt();if(admin)refreshAdminBadge();else void unreadCount.refresh();});document.addEventListener('visibilitychange',()=>{if(document.hidden)return;if(admin)refreshAdminBadge();else void unreadCount.refresh();});navigator.serviceWorker?.addEventListener?.('controllerchange',()=>{if(admin){if(adminBadgeRead)void adminBadgeRead.then(refreshAdminBadge);else refreshAdminBadge();}else void unreadCount.refresh();});document.addEventListener('close',()=>requestAnimationFrame(queueReceipt),true);
 
  let chatIdentityStop=null,ownIdentityStop=null;
- function observeIdentity(uid,next){return watchIdentity({uid,
-  watchUser:(id,cb,err)=>onSnapshot(doc(db,'users',id),s=>cb(s.exists()?{id:s.id,...s.data()}:null),err),
-  watchGroup:(id,cb,err)=>onSnapshot(doc(db,'conversations',id),s=>cb(s.data()),err),onChange:next,onError:fail});}
+ function observeIdentity(uid,next,waitForGroup=false){
+  const watch=(path,id,cb,err)=>{
+   const ref=doc(db,path,id);
+   if(waitForGroup)return watchServerDocument(onSnapshot,ref,cb,err);
+   return onSnapshot(ref,s=>cb(s.data()),err);
+  };
+  return watchIdentity({uid,waitForGroup,
+   watchUser:(id,cb,err)=>watch('users',id,data=>cb(data?{id,...data}:null),err),
+   watchGroup:(id,cb,err)=>watch('conversations',id,cb,err),onChange:next,onError:fail});
+ }
  function followChatIdentity(v){
   stopListIdentities();
+  const cached=inboxPhotos.get(v.room);
+  if(cached)v.person={...cached,name:cached.name||'客人'};
   let generation=0,alive=true;
   const stop=followOwner(v.conversation?.primaryUid||v.room,person=>{
    const epoch=++generation;
@@ -951,7 +992,7 @@ $('appointmentSettings').onclick=()=>appointmentSettings().catch(fail);const edi
   if(refreshRoute()===route)await page(route,{throwOnError:true});
  }
  mountPullRefresh({enabled:()=>!customerRefreshBusy&&!!refreshRoute(),refresh:refreshVisiblePage});
- return {prepareAppearance,renderInbox,focusInboxNotification,syncStoreBadge,openTool,leaveAdminTool,page,authReady,stopChatMode,attachChat,bindChat,stopReceipt,stopUnread,startDemo,demoList,toast,get demo(){return demo;}};
+ return {prepareAppearance,roomIdentity:room=>inboxPhotos.get(room),renderInbox,focusInboxNotification,syncStoreBadge,openTool,leaveAdminTool,page,authReady,stopChatMode,attachChat,bindChat,stopReceipt,stopUnread,startDemo,demoList,toast,get demo(){return demo;}};
 }
 
 

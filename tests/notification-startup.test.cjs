@@ -49,15 +49,17 @@ const {JSDOM}=require('jsdom');
  const document=dom.window.document;
  const source=fs.readFileSync('salon-suite.js','utf8');
  const {unreadSummary}=await import('../salon-unread.js');
+ const {bindLongPress}=await import('../chat-preview.js');
  const {inboxRoomVisible,groupConversationRows}=await import('../customer-management.js');
  const snapshots=[
   {id:'front',data:()=>({name:'第一位',updatedAt:300,lastCustomerMessageAt:300,readAdminMs:200})},
   {id:'read',data:()=>({name:'已讀',updatedAt:400,lastCustomerMessageAt:400,readAdminMs:400})},
   {id:'second',data:()=>({name:'第二位',updatedAt:100,lastCustomerMessageAt:100,readAdminMs:0})}
  ];
- const context={document,$:id=>document.getElementById(id),unreadSummary,groupConversationRows,inboxRoomVisible,
+ const previews=[],opened=[];
+ const context={document,$:id=>document.getElementById(id),demo:true,inboxWaitTimer:0,inboxWaitExpired:false,clearTimeout,setTimeout,bindLongPress,previewRoom:row=>previews.push(row.id),unreadSummary,groupConversationRows,inboxRoomVisible,
   filterDesignerRooms:rows=>rows,liveInboxRows:new Map(),inboxPhotos:new Map(),config:{},designerList:()=>[],designerFilterOptions:()=>[],
-  hasDuplicateCustomers:()=>false,esc:String,icon:()=>'',avatar:()=>'',millis:n=>Number(n||0),appointmentLabel:()=>'',assignedDesignerLabel:row=>row.assignedDesignerName||'未指定',watchInboxIdentities(){},bindSwipe(){},task(){},openChat(){throw Error('inbox focus must not open a chat');},
+  hasDuplicateCustomers:()=>false,esc:String,icon:()=>'',avatar:person=>person.avatar?'<div class="avatar"><img alt="" src="'+person.avatar+'"></div>':'<div class="avatar">客</div>',millis:n=>Number(n||0),appointmentLabel:()=>'',assignedDesignerLabel:row=>row.assignedDesignerName||'未指定',watchInboxIdentities(){},bindSwipe(){},task(){},openChat:id=>opened.push(id),
   getDocFromServer:async()=>({...snapshots[2],exists:()=>true}),doc:()=>({}),db:{}};
  vm.runInNewContext(source.slice(source.indexOf(' let inboxDocs='),source.indexOf(' async function loadDesignerHistory()')),context);
  context.renderInbox(snapshots.slice(0,2));
@@ -73,6 +75,35 @@ const {JSDOM}=require('jsdom');
  assert.equal(document.querySelector('[data-room="old"] .assignedDesigner').textContent,'小刀');
  context.renderInbox([{...primary,data:()=>({...primary.data(),assignedDesignerId:'',assignedDesignerName:''})},old]);
  assert.equal(document.querySelector('[data-room="old"] .assignedDesigner').textContent,'未指定');
+ context.demo=false;
+ context.inboxPhotos.clear();
+ context.inboxPhotos.set('old',{avatar:'data:image/gif;base64,AA==',name:'小芳',primaryId:'primary'});
+ context.renderInbox([old]);
+ const press=document.querySelector('[data-open-room="old"]');
+ const gesture=(target,type,clientX=0)=>{
+  const event=new dom.window.Event(type,{bubbles:true,cancelable:true});
+  Object.assign(event,{pointerId:1,button:0,isPrimary:true,clientX,clientY:0});
+  target.dispatchEvent(event);
+  return event;
+ };
+ gesture(press,'pointerdown');gesture(press,'pointerup');gesture(press,'click');
+ assert.deepEqual(opened,['old']);assert.deepEqual(previews,[]);
+ gesture(press,'pointerdown');gesture(press,'pointermove',30);gesture(press,'pointercancel');
+ await new Promise(resolve=>setTimeout(resolve,620));
+ assert.deepEqual(previews,[]);
+ context.queueInboxRender=()=>context.renderInbox([old]);
+ gesture(press,'pointerdown');context.renderInbox([old]);
+ assert.ok(press.isConnected,'the list must keep a pressed card alive while Firestore updates');
+ await new Promise(resolve=>setTimeout(resolve,620));assert.deepEqual(previews,['old']);
+ assert.equal(gesture(press,'click').defaultPrevented,true);assert.deepEqual(opened,['old']);
+ gesture(press,'pointerup');
+ const list=document.getElementById('list');list.replaceChildren();context.inboxPhotos.clear();
+ context.renderInbox([old]);
+ assert.ok(list.querySelector('[data-inbox-loading]'),'cold list waits for confirmed identity instead of drawing an initial');
+ context.inboxPhotos.set('old',{avatar:'data:image/gif;base64,AA==',name:'小芳',primaryId:'primary'});
+ context.renderInbox([old]);
+ assert.equal(list.querySelector('[data-open-room] .avatarPending'),null);
+ assert.match(list.querySelector('[data-open-room] img')?.src||'',/^data:image/);
  assert.equal(document.querySelectorAll('dialog').length,0);
  dom.window.close();
  console.log('PASS owner inbox keeps multiple red dots and highlights a notification outside the loaded page');
